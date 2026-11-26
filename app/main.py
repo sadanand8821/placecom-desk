@@ -1,0 +1,63 @@
+"""Placement desk. Run with: streamlit run app/main.py"""
+import hmac
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import streamlit as st
+from packaging.version import Version
+
+from placecom import students, ui
+from placecom.db import init_db
+
+st.set_page_config(page_title="Placement desk", layout="wide",
+                   initial_sidebar_state="expanded")
+if Version(st.__version__) < Version("1.45"):
+    st.error(f"This dashboard needs Streamlit 1.45 or newer; you have {st.__version__}. "
+             "Run: pip install -U streamlit")
+    st.stop()
+
+init_db()
+ui.inject_css()
+
+# Temporary shared password, used only where APP_PASSWORD is set. Replaced by Google login.
+password = os.environ.get("APP_PASSWORD")
+if password and not st.session_state.get("signed_in"):
+    st.title("Placement desk")
+    entered = st.text_input("Password", type="password")
+    if entered:
+        if hmac.compare_digest(entered, password):
+            st.session_state["signed_in"] = True
+            st.rerun()
+        st.error("That password isn't right.")
+    st.stop()
+
+views = Path(__file__).parent / "views"
+nav = st.navigation({
+    "Placecom": [
+        st.Page(views / "today.py", title="Today", icon=":material/event_note:", default=True),
+        st.Page(views / "pipeline.py", title="Pipeline", icon=":material/handshake:"),
+        st.Page(views / "cohort.py", title="Cohort", icon=":material/groups:"),
+        st.Page(views / "agents.py", title="Agents", icon=":material/memory:"),
+    ],
+    "Students": [
+        st.Page(views / "plan.py", title="My plan", icon=":material/person:"),
+        st.Page(views / "companies.py", title="Companies", icon=":material/apartment:"),
+        st.Page(views / "roles.py", title="Roles", icon=":material/work:"),
+    ],
+})
+
+with st.sidebar:
+    roster = students.listing()
+    if not roster.empty:
+        ids = list(roster["student_id"])
+        names = dict(zip(roster["student_id"], roster["full_name"]))
+        current = st.session_state.get("student_id", ids[0])
+        sid = st.selectbox("Viewing as", ids, index=ids.index(current) if current in ids else 0,
+                           format_func=lambda s: names[s])
+        st.session_state["student_id"] = sid
+
+nav.run()

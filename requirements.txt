@@ -1,0 +1,6 @@
+httpx
+openai
+pandas
+pydantic
+python-dotenv
+SQLAlchemy

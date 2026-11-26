@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#15233A"
+backgroundColor = "#F2F5F8"
+secondaryBackgroundColor = "#E6ECF2"
+textColor = "#15233A"
+
+[client]
+toolbarMode = "minimal"
+
+[logger]
+# The old dashboard still triggers deprecation notices; the new pages don't.
+level = "error"
