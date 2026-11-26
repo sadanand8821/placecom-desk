@@ -52,6 +52,12 @@ for folder in folders:
     onepager = next((d for d in docs if d != resume), docs[1])
     try:
         result, meta = profile_agent.build(resume, onepager, llm=llm)
+        try:
+            kept = students.get(roll)["role_detail"]
+        except KeyError:
+            kept = []
+        if kept:
+            meta["role_detail"] = kept   # the student's own role choices win
         students.save(roll, result.profile.model_dump(), meta,
                       [c.model_dump() for c in result.conflicts],
                       roll=roll, folder=str(folder))

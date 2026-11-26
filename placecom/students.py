@@ -92,5 +92,9 @@ def import_legacy(path="data/me/profile.json") -> str | None:
     profile = saved["profile"]
     roll = "39BM38" if "Sadanand" in profile["full_name"] else None
     sid = roll or re.sub(r"\W+", "_", profile["full_name"]).lower()
+    with engine.connect() as conn:
+        if conn.execute(select(students.c.student_id)
+                        .where(students.c.student_id == sid)).first():
+            return None   # already imported; never overwrite edits made since
     return save(sid, profile, saved, saved.get("conflicts", []),
                 roll=roll, folder=str(p.parent))
