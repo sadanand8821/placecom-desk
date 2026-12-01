@@ -71,6 +71,17 @@ def _save_raw(err):
     out.write_text(raw)
 
 
+def _minute_limit_wait(msg):
+    """Seconds to wait when Groq reports a short per-minute limit; None otherwise."""
+    import re as _re
+    low = msg.lower()
+    if "too large" in low or not ("per minute" in low or "(tpm)" in low or "(rpm)" in low):
+        return None
+    m = _re.search(r"try again in (?:(\d+)m)?([\d.]+)s", low)
+    secs = (int(m.group(1) or 0) * 60 + float(m.group(2))) if m else 30.0
+    return secs + 1.0 if secs <= 90 else None
+
+
 class LLM:
     def __init__(self, chain=None, budget=None, allow_search=True):
         self.chain = chain or LLM_FALLBACK_CHAIN
@@ -112,7 +123,7 @@ class LLM:
             msg = str(e)
             if "429" in msg or "rate_limit" in msg.lower():
                 record(model, limited=True)
-                raise RateLimited(msg[:200]) from e
+                raise RateLimited(msg[:600]) from e
             recovered = _recover_text(e) if json_mode else None
             if recovered:
                 # Groq rejected the JSON but returned what the model wrote. Those
@@ -165,8 +176,17 @@ class LLM:
                                      json_mode, tools, max_tokens)
                 self.provider, self.model = provider, model
                 return out
-            except RateLimited:
-                errors.append(f"{model}: rate limited, not retrying")
+            except RateLimited as e:
+                wait = _minute_limit_wait(str(e))
+                if wait is not None:
+                    import time as _time   # aliased: a bare 'import time' here breaks other uses
+                    _time.sleep(wait)   # a rejected request costs nothing, so one retry is safe
+                    try:
+                        return self._one_call(provider, model, system, prompt, json_mode,
+                                              tools, max_tokens)
+                    except RateLimited as again:
+                        e = again
+                errors.append(f"{model}: rate limited, not retrying. {e}")
             except Exception as e:
                 errors.append(f"{model}: {type(e).__name__}: {str(e)[:400]}")
                 time.sleep(2)

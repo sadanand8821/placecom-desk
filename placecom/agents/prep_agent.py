@@ -34,7 +34,13 @@ Rules:
   management'.
 - Questions must be ones this candidate would actually be asked, given their
   background and this role.
-- Be honest about weak fit. Do not reassure."""
+- Be honest about weak fit. Do not reassure.
+- Write each piece of evidence as one short, plain sentence about what the
+  candidate actually did. Never mention data field names, month counts, or labels
+  such as 'primary function'.
+- Keep each requirement under eight words.
+- process_stages: the interview stages in order, each with a short name and what
+  it tests. Leave it empty if the process is unknown."""
 
 
 class Requirement(BaseModel):
@@ -55,6 +61,11 @@ class Question(BaseModel):
     angle: str = Field(max_length=250, description="How this candidate should answer it")
 
 
+class Stage(BaseModel):
+    name: str = Field(max_length=60)
+    what: str = Field(max_length=200, description="What this stage tests")
+
+
 class PrepBrief(BaseModel):
     fit_summary: str = Field(max_length=400)
     requirements: list[Requirement] = Field(min_length=4, max_length=10)
@@ -64,6 +75,7 @@ class PrepBrief(BaseModel):
     process_notes: str = Field(max_length=500,
                                description="What the interview process looks like, "
                                            "or that it could not be found")
+    process_stages: list[Stage] = Field(default=[], max_length=6)
 
 
 def job_record(job_id: int) -> dict:

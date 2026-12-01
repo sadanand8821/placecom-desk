@@ -15,6 +15,26 @@ JOBS = {
                           "<key>StartCalendarInterval</key><dict>"
                           "<key>Hour</key><integer>9</integer>"
                           "<key>Minute</key><integer>15</integer></dict>"),
+    "ai.placecom.casecomps": ("casecomps",
+                              "<key>StartCalendarInterval</key><dict>"
+                              "<key>Hour</key><integer>10</integer>"
+                              "<key>Minute</key><integer>15</integer></dict>"),
+    "ai.placecom.programmes": ("programmes",
+                               "<key>StartCalendarInterval</key><dict>"
+                               "<key>Hour</key><integer>11</integer>"
+                               "<key>Minute</key><integer>15</integer></dict>"),
+    "ai.placecom.news": ("news", "<key>StartInterval</key><integer>10800</integer>"),
+    "ai.placecom.unstop": ("unstop", "<key>StartInterval</key><integer>21600</integer>"),
+    "ai.placecom.finder": ("finder", "<key>StartCalendarInterval</key><dict>"
+                          "<key>Hour</key><integer>9</integer>"
+                          "<key>Minute</key><integer>45</integer></dict>"),
+    "ai.placecom.adzuna": ("adzuna", "<key>StartCalendarInterval</key><dict>"
+                          "<key>Hour</key><integer>8</integer>"
+                          "<key>Minute</key><integer>30</integer></dict>"),
+    "ai.placecom.onboard": ("onboard", "<key>StartInterval</key><integer>3600</integer>"),
+    "ai.placecom.rerank": ("rerank", "<key>StartCalendarInterval</key><dict>"
+                          "<key>Hour</key><integer>7</integer>"
+                          "<key>Minute</key><integer>0</integer></dict>"),
 }
 
 TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>

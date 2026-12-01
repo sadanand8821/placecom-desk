@@ -104,6 +104,17 @@ def rank(profile: dict, company_scores: dict | None = None, open_only: bool = Tr
         stmt = stmt.where(job_listings.c.status == "open")
     with engine.connect() as conn:
         df = pd.read_sql(stmt, conn)
+    df["source"] = "crustdata"
+    if open_only:   # add other platforms; where a role exists in both, Crustdata's wins
+        from .. import external_jobs
+        ext = external_jobs.open_frame()
+        if not ext.empty:
+            def same(d):
+                return (d["company"].fillna("").str.lower().str.replace(r"[^a-z0-9]", "", regex=True)
+                        + "|" + d["title"].fillna("").str.lower().str.replace(r"[^a-z0-9]", "", regex=True))
+            if not df.empty:
+                ext = ext[~same(ext).isin(set(same(df)))]
+            df = pd.concat([df, ext], ignore_index=True)
     if df.empty:
         return df
 

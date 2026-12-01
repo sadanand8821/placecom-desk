@@ -40,13 +40,18 @@ nav = st.navigation({
     "Placecom": [
         st.Page(views / "today.py", title="Today", icon=":material/event_note:", default=True),
         st.Page(views / "pipeline.py", title="Pipeline", icon=":material/handshake:"),
+        st.Page(views / "outreach.py", title="Outreach desk", icon=":material/forward_to_inbox:"),
         st.Page(views / "cohort.py", title="Cohort", icon=":material/groups:"),
         st.Page(views / "agents.py", title="Agents", icon=":material/memory:"),
     ],
     "Students": [
+        st.Page(views / "student_today.py", title="My day", icon=":material/wb_sunny:"),
         st.Page(views / "plan.py", title="My plan", icon=":material/person:"),
         st.Page(views / "companies.py", title="Companies", icon=":material/apartment:"),
         st.Page(views / "roles.py", title="Roles", icon=":material/work:"),
+        st.Page(views / "casecomps.py", title="Case competitions", icon=":material/emoji_events:"),
+        st.Page(views / "programmes.py", title="Programmes", icon=":material/school:"),
+        st.Page(views / "news.py", title="Hiring news", icon=":material/newspaper:"),
     ],
 })
 

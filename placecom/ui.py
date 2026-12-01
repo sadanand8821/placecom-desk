@@ -34,6 +34,36 @@ padding:.62rem 0;border-bottom:1px solid var(--rule);}
 .ledger .strong{font-weight:600;}
 .ledger .lrow>span.wrap{white-space:normal;overflow:visible;line-height:1.45;}
 .late{color:var(--fall);font-weight:600;}
+:root{--part:#C9A227;}
+.chips{margin:.2rem 0 .9rem;}
+.chip{display:inline-block;padding:.2rem .65rem;margin:0 .35rem .4rem 0;border:1px solid var(--rule);
+border-radius:999px;font-size:.86rem;background:#fff;line-height:1.35;}
+.chip.domain{background:#EAF1F8;border-color:#B7C9DC;}
+.chip.lead{border-color:var(--ink);}
+.meter{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--track);
+margin:.5rem 0 .35rem;max-width:560px;}
+.meter i{display:block;height:100%;}
+.meter .have{background:var(--rise);}
+.meter .partial{background:var(--part);}
+.meter .gap{background:var(--fall);}
+.meter .rest{background:transparent;}
+.rolehead h2{font-size:2rem;line-height:1.15;margin:.6rem 0 .2rem;}
+.rolehead p{color:var(--muted);margin:0 0 1rem;}
+.summary{font-size:1.08rem;line-height:1.62;max-width:68ch;margin:.6rem 0 1rem;}
+.reqs h4{font-family:'Familjen Grotesk','Public Sans',sans-serif;font-size:1rem;margin:1.2rem 0 .3rem;color:var(--ink);}
+.req{border-left:3px solid var(--rule);padding:.4rem 0 .5rem .9rem;margin:.3rem 0;max-width:72ch;}
+.req.have{border-color:var(--rise);}
+.req.partial{border-color:var(--part);}
+.req.gap{border-color:var(--fall);}
+.req b{display:block;font-weight:600;margin-bottom:.15rem;}
+.req span{color:var(--muted);font-size:.94rem;line-height:1.5;}
+.how{color:var(--muted);font-size:.92rem;line-height:1.5;margin:-.35rem 0 .8rem 1.9rem;max-width:68ch;}
+.steps{display:flex;gap:1rem;flex-wrap:wrap;margin:.6rem 0 1rem;}
+.step{flex:1 1 170px;border-top:3px solid var(--ink);padding-top:.55rem;}
+.step em{font-style:normal;color:var(--muted);font-size:.82rem;}
+.step b{display:block;margin:.15rem 0 .2rem;}
+.step span{color:var(--muted);font-size:.9rem;line-height:1.45;}
+.quote{border-left:3px solid var(--ink);padding:.45rem .9rem;background:#fff;max-width:68ch;margin:.4rem 0 .6rem;line-height:1.5;}
 .ledger .soft{color:var(--muted);}
 .bar{display:block;height:6px;background:var(--track);border-radius:3px;}
 .bar i{display:block;height:100%;border-radius:3px;background:var(--rise);}
@@ -156,3 +186,71 @@ def paginate(df: pd.DataFrame, key: str, default_size: int = 25) -> pd.DataFrame
     end = min(start + size, len(df))
     c3.caption(f"Showing {start + 1} to {end} of {len(df)}, page {int(page)} of {pages}")
     return df.iloc[start:end]
+
+
+# ---------- text clean-up and brief components ----------
+
+import re as _re
+
+_CHARS = {"\u2011": "-", "\u2010": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " "}
+_LEAKS = [r"\(?\b\d+\s+months?\s+(?:of\s+)?(?:total\s+)?experience[^.;)]*\)?",
+          r",?\s*primary function [A-Z][A-Za-z &]+"]
+
+
+def clean(text) -> str:
+    """Normalises model text: odd hyphens and spaces, and leaked field names."""
+    s = "" if text is None else str(text)
+    for bad, good in _CHARS.items():
+        s = s.replace(bad, good)
+    for pattern in _LEAKS:
+        s = _re.sub(pattern, "", s, flags=_re.I)
+    s = _re.sub(r"\(\s*\)", "", s)
+    s = _re.sub(r"\s+([,.;:])", r"\1", s)
+    return _re.sub(r"\s{2,}", " ", s).strip()
+
+
+def chips(items, cls: str = "") -> None:
+    items = [clean(i) for i in items if clean(i)]
+    if items:
+        st.markdown('<div class="chips">' + "".join(
+            f'<span class="chip {cls}">{esc(i)}</span>' for i in items) + "</div>",
+            unsafe_allow_html=True)
+
+
+def meter(parts) -> None:
+    """parts: [(amount, css class)], drawn as one segmented bar."""
+    total = sum(max(0, n) for n, _ in parts) or 1
+    segments = "".join(f'<i class="{cls}" style="width:{100 * n / total:.1f}%"></i>'
+                       for n, cls in parts if n > 0)
+    st.markdown(f'<div class="meter">{segments}</div>', unsafe_allow_html=True)
+
+
+def role_header(title: str, line: str) -> None:
+    st.markdown(f'<div class="rolehead"><h2>{esc(clean(title))}</h2><p>{esc(line)}</p></div>',
+                unsafe_allow_html=True)
+
+
+def summary(text: str) -> None:
+    st.markdown(f'<p class="summary">{esc(clean(text))}</p>', unsafe_allow_html=True)
+
+
+def req_group(heading: str, status: str, items) -> None:
+    body = "".join(f'<div class="req {status}"><b>{esc(clean(r["requirement"]))}</b>'
+                   f'<span>{esc(clean(r["evidence"]))}</span></div>' for r in items)
+    st.markdown(f'<div class="reqs"><h4>{esc(heading)} ({len(items)})</h4>{body}</div>',
+                unsafe_allow_html=True)
+
+
+def how(text: str) -> None:
+    st.markdown(f'<div class="how">{esc(clean(text))}</div>', unsafe_allow_html=True)
+
+
+def steps(stages) -> None:
+    cells = "".join(f'<div class="step"><em>Stage {n}</em><b>{esc(clean(s.get("name")))}</b>'
+                    f'<span>{esc(clean(s.get("what")))}</span></div>'
+                    for n, s in enumerate(stages, 1))
+    st.markdown(f'<div class="steps">{cells}</div>', unsafe_allow_html=True)
+
+
+def quote(text: str) -> None:
+    st.markdown(f'<div class="quote">{esc(clean(text))}</div>', unsafe_allow_html=True)
