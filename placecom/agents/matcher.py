@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..roles import student_families, cohort_terms
 from ..db import companies, engine, hiring_snapshots
@@ -50,22 +50,36 @@ def load_profile(path="data/me/profile.json") -> dict:
     return json.loads(p.read_text())
 
 
+_SNAP: dict = {"day": None, "wide": None}
+
+
 def _snapshot(day: date | None = None) -> pd.DataFrame:
+    """One row per company from the latest count. Reads only that count's rows, and keeps
+    them until a newer count arrives, since they're the same for every student."""
+    with engine.connect() as conn:
+        latest = conn.execute(select(func.max(hiring_snapshots.c.checked_on))).scalar()
+    if latest is None:
+        raise ValueError("No hiring data. Run scripts/run_hiring.py first.")
+    day = day or latest
+    if day == latest and _SNAP["day"] == latest:
+        wide = _SNAP["wide"].copy()
+        wide.attrs["day"] = day
+        return wide
     stmt = select(
         companies.c.company_id, companies.c.name, companies.c.grp,
         hiring_snapshots.c.role_family, hiring_snapshots.c.postings,
         hiring_snapshots.c.checked_on,
-    ).select_from(hiring_snapshots.join(companies))
+    ).select_from(hiring_snapshots.join(companies)).where(hiring_snapshots.c.checked_on == day)
     with engine.connect() as conn:
         df = pd.read_sql(stmt, conn)
     if df.empty:
-        raise ValueError("No hiring data. Run scripts/run_hiring.py first.")
-    day = day or df["checked_on"].max()
-    wide = (df[df["checked_on"] == day]
-            .pivot_table(index=["company_id", "name", "grp"], columns="role_family",
-                         values="postings", aggfunc="first")
+        raise ValueError(f"No hiring counts for {day}.")
+    wide = (df.pivot_table(index=["company_id", "name", "grp"], columns="role_family",
+                           values="postings", aggfunc="first")
             .fillna(0).astype(int).reset_index())
     wide.attrs["day"] = day
+    if day == latest:
+        _SNAP.update(day=latest, wide=wide.copy())
     return wide
 
 

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import demand_for, launch
+from common import batch_readiness, demand_for, launch
 
 import altair as alt
 import pandas as pd
@@ -22,13 +22,12 @@ QUADRANTS = ["Crowded", "Busy", "Open ground", "Niche"]
 QUADRANT_COLOURS = ["#B3412E", "#15233A", "#1E7A4C", "#8A97A8"]
 
 
-@st.cache_data(ttl=300, show_spinner="Working out the batch")
 def load():
-    return cohort.evaluate_all()
+    return batch_readiness()
 
 
 def refresh() -> None:
-    load.clear()
+    batch_readiness.clear()   # shared with Today and My day, so they see changes too
 
 
 rows.inject()

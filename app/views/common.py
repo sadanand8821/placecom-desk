@@ -48,8 +48,13 @@ def demand_label(d: dict | None) -> str:
 
 @st.cache_data(ttl=120, show_spinner=False)
 def company_ranking(sid: str, _profile: dict):
+    import time
+    from placecom import timing
     from placecom.agents import matcher
-    return matcher.rank(_profile, student_id=sid)
+    t = time.perf_counter()
+    out = matcher.rank(_profile, student_id=sid)
+    timing.record("compute: company ranking", time.perf_counter() - t, "computed", str(sid))
+    return out
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -57,7 +62,19 @@ def role_ranking(sid: str, _profile: dict):
     from placecom.agents import job_matcher
     ranked = company_ranking(sid, _profile)
     scores = dict(zip(ranked["company_id"].astype(int), ranked["score"]))
-    return job_matcher.rank(_profile, scores, student_id=sid)
+    import time
+    from placecom import timing
+    t = time.perf_counter()
+    out = job_matcher.rank(_profile, scores, student_id=sid)
+    timing.record("compute: role scoring", time.perf_counter() - t, "computed", str(sid))
+    return out
+
+
+@st.cache_data(ttl=300, show_spinner="Working out the batch")
+def batch_readiness():
+    """Every student's readiness, shared by Today, My day and Cohort."""
+    from placecom import cohort
+    return cohort.evaluate_all()
 
 
 def launch(args: list[str], label: str, mode: str | None = None) -> None:

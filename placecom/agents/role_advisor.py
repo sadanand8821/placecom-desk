@@ -83,6 +83,8 @@ def save_roles(student_id: str, roles: list[dict]) -> None:
     with engine.begin() as conn:
         conn.execute(update(students).where(students.c.student_id == student_id)
                      .values(role_detail_json=json.dumps(clean)))
+    from ..roles import forget
+    forget()   # titles changed, so the dashboard's kept copy of students' rows is stale
 
 
 def add_role(student_id: str, title: str, readiness: str = "stretch",

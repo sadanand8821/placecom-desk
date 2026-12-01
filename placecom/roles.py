@@ -4,7 +4,10 @@ Each target role becomes a search term: a short title phrase, plus its domain wh
 domain is required for the student (see domain_mode). A preferred domain only affects
 scoring. Keys identify terms everywhere else in the system."""
 import json
+import os
 import re
+import sys
+import time
 
 import pandas as pd
 from sqlalchemy import select
@@ -168,11 +171,39 @@ def student_terms(detail_json, profile_json):
     return out
 
 
+_ROWS: dict = {"at": 0.0, "rows": None}
+ROWS_SECONDS = 60
+
+
+def _cache_on() -> bool:
+    """Only inside the dashboard, or when asked. Scripts and scheduled jobs that write a
+    student and read it straight back always get fresh rows."""
+    return "streamlit" in sys.modules or os.environ.get("PLACECOM_CACHE_ROWS") == "1"
+
+
+def forget() -> None:
+    """Drops the kept copy, so the next read is fresh. Called whenever titles are saved."""
+    _ROWS.update(at=0.0, rows=None)
+
+
 def _rows():
+    if _cache_on() and _ROWS["rows"] is not None and time.time() - _ROWS["at"] < ROWS_SECONDS:
+        return _ROWS["rows"]
     with engine.connect() as conn:
-        return conn.execute(select(students.c.student_id, students.c.full_name,
+        rows = conn.execute(select(students.c.student_id, students.c.full_name,
                                    students.c.role_detail_json,
                                    students.c.profile_json)).all()
+    if _cache_on():
+        _ROWS.update(at=time.time(), rows=rows)
+    return rows
+
+
+def _row_for(student_id):
+    """(role_detail_json, profile_json) for one student, from the same rows."""
+    for sid, _, detail, prof in _rows():
+        if sid == student_id:
+            return detail, prof
+    return None
 
 
 def cohort_entries(min_students=1):
@@ -201,9 +232,7 @@ def cohort_domains():
 
 
 def student_families(student_id):
-    with engine.connect() as conn:
-        row = conn.execute(select(students.c.role_detail_json, students.c.profile_json)
-                           .where(students.c.student_id == student_id)).first()
+    row = _row_for(student_id)
     if not row:
         return []
     return [term_key(t, d) for t, d in student_terms(row[0], row[1])]
@@ -222,9 +251,7 @@ def overview():
 
 def student_domain_words(student_id, profile=None):
     """Domain words for scoring, from role qualifiers plus the profile's industries."""
-    with engine.connect() as conn:
-        row = conn.execute(select(students.c.role_detail_json, students.c.profile_json)
-                           .where(students.c.student_id == student_id)).first()
+    row = _row_for(student_id)
     if not row:
         return set()
     words = set()

@@ -52,12 +52,7 @@ def save(student_id: str, profile: dict, meta: dict, conflicts: list,
     return student_id
 
 
-def get(student_id: str) -> dict:
-    with engine.connect() as conn:
-        row = conn.execute(select(students)
-                           .where(students.c.student_id == student_id)).mappings().first()
-    if not row:
-        raise KeyError(f"No student {student_id!r}.")
+def _record(row) -> dict:
     return {
         "student_id": row["student_id"],
         "roll_number": row["roll_number"],
@@ -66,6 +61,25 @@ def get(student_id: str) -> dict:
         "role_detail": json.loads(row["role_detail_json"] or "[]"),
         "contacts": json.loads(row["contacts_json"] or "{}"),
     }
+
+
+def get(student_id: str) -> dict:
+    with engine.connect() as conn:
+        row = conn.execute(select(students)
+                           .where(students.c.student_id == student_id)).mappings().first()
+    if not row:
+        raise KeyError(f"No student {student_id!r}.")
+    return _record(row)
+
+
+def get_many(student_ids: list[str], conn=None) -> dict[str, dict]:
+    """{student_id: record} for several students in one query, built exactly as get() does."""
+    if conn is None:
+        with engine.connect() as c:
+            return get_many(student_ids, c)
+    rows = conn.execute(select(students).where(
+        students.c.student_id.in_(list(student_ids)))).mappings().all()
+    return {row["student_id"]: _record(row) for row in rows}
 
 
 def listing() -> pd.DataFrame:

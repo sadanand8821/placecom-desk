@@ -1,5 +1,6 @@
 """My day: a student's own morning view, and where they land."""
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -56,7 +57,8 @@ today, now = date.today(), datetime.now()
 
 @st.cache_data(ttl=300, show_spinner=False)
 def batch():
-    return cohort.evaluate_all()
+    from common import batch_readiness
+    return batch_readiness()
 
 
 @st.cache_data(ttl=120, show_spinner=False)
@@ -67,6 +69,21 @@ def comps():
 @st.cache_data(ttl=120, show_spinner=False)
 def progs():
     return programmes.listing()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def recent_signals(days: int):
+    return signals.recent(days)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def latest_news(company_ids: tuple) -> dict:
+    """{company_id: its latest headline}, fetched side by side rather than one after another."""
+    if not company_ids:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(company_ids))) as pool:
+        frames = list(pool.map(lambda c: news.for_company(c, limit=1), company_ids))
+    return dict(zip(company_ids, frames))
 
 
 def interest_areas() -> set[str]:
@@ -220,7 +237,7 @@ sl_moves = []
 if picks and not ranked_all.empty:
     names = {int(c): n for c, n in zip(ranked_all["company_id"], ranked_all["company"])}
     order = {c: i for i, c in enumerate(picks)}
-    sig3 = signals.recent(3)
+    sig3 = recent_signals(3)
     if not sig3.empty:
         risen = set(sig3[sig3["kind"].isin(["surge", "started_hiring"])
                          & sig3["role_family"].isin(set(student_families(sid)))]["company"])
@@ -244,8 +261,9 @@ if picks and not ranked_all.empty:
                                  f"New at {names.get(cid, fresh[0].company)}: {fresh[0].title}{more}",
                                  "A new role at a company on your shortlist.",
                                  ("role", int(fresh[0].job_id))))
+    heads = latest_news(tuple(picks))
     for cid in picks:
-        item = news.for_company(cid, limit=1)
+        item = heads.get(cid, pd.DataFrame())
         if not item.empty and within(item.iloc[0]["published"], 2):
             sl_moves.append((3.6 - order[cid] / 10,
                              f"{names.get(cid, 'A shortlisted company')} in the news",
@@ -340,7 +358,7 @@ with right:
     except ValueError:
         ranked = pd.DataFrame()
     fams = set(student_families(sid))
-    sig = signals.recent(7)
+    sig = recent_signals(7)
     up = (set(sig[sig["kind"].isin(["surge", "started_hiring"]) & sig["role_family"].isin(fams)]["company"])
           if not sig.empty else set())
     if picks and not ranked_all.empty:

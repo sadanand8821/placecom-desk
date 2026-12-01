@@ -1,6 +1,7 @@
 """Coordinators, readiness and demand across the batch. Everything here is worked out from
 data already stored, except the optional title suggestions (small model) and discovery (free)."""
 import json
+import time
 from datetime import datetime
 
 import pandas as pd
@@ -11,8 +12,8 @@ from sqlalchemy import (Column, DateTime, Integer, String, Table, Text, UniqueCo
 from . import students as student_store
 from .db import companies, engine, hiring_snapshots, job_listings, members, meta
 from .rankings import student_rankings
-from .roles import (cohort_entries, domain_matches, normalise_title, overview, student_terms,
-                    term_key, title_matches)
+from .roles import (_phrase, _words, cohort_entries, domain_matches, normalise_title, overview,
+                    student_terms, term_key, title_matches)
 
 student_coordinators = Table(
     "student_coordinators", meta,
@@ -40,11 +41,13 @@ for _t in (student_coordinators, placecom_suggestions):
 
 # ---------- coordinators ----------
 
-def coordinator_map() -> dict[str, str]:
-    with engine.connect() as conn:
-        return dict(conn.execute(select(student_coordinators.c.student_id, members.c.name)
-                                 .select_from(student_coordinators.join(
-                                     members, student_coordinators.c.member_id == members.c.member_id))).all())
+def coordinator_map(conn=None) -> dict[str, str]:
+    if conn is None:
+        with engine.connect() as c:
+            return coordinator_map(c)
+    return dict(conn.execute(select(student_coordinators.c.student_id, members.c.name)
+                             .select_from(student_coordinators.join(
+                                 members, student_coordinators.c.member_id == members.c.member_id))).all())
 
 
 def assign(student_id: str, member_id: int | None) -> None:
@@ -57,33 +60,71 @@ def assign(student_id: str, member_id: int | None) -> None:
 
 # ---------- demand ----------
 
-def coverage() -> dict[str, tuple[int, int]]:
+def coverage(conn=None) -> dict[str, tuple[int, int]]:
     """{term key: (companies posting, postings)} from the latest hiring count."""
-    with engine.connect() as conn:
-        day = conn.execute(select(func.max(hiring_snapshots.c.checked_on))).scalar()
-        if day is None:
-            return {}
-        rows = conn.execute(select(hiring_snapshots.c.role_family, func.count(),
-                                   func.sum(hiring_snapshots.c.postings))
-                            .where(hiring_snapshots.c.checked_on == day,
-                                   hiring_snapshots.c.postings > 0)
-                            .group_by(hiring_snapshots.c.role_family)).all()
+    if conn is None:
+        with engine.connect() as c:
+            return coverage(c)
+    day = conn.execute(select(func.max(hiring_snapshots.c.checked_on))).scalar()
+    if day is None:
+        return {}
+    rows = conn.execute(select(hiring_snapshots.c.role_family, func.count(),
+                               func.sum(hiring_snapshots.c.postings))
+                        .where(hiring_snapshots.c.checked_on == day,
+                               hiring_snapshots.c.postings > 0)
+                        .group_by(hiring_snapshots.c.role_family)).all()
     return {k: (int(c), int(p or 0)) for k, c, p in rows}
 
 
+_POOL: dict = {"key": None, "value": None, "listed_key": None, "listed": None}
+
+
+def _listing_key():
+    """Changes whenever a role is added, updated or closed, on Crustdata or Adzuna."""
+    from .pool_version import pool_version
+    return pool_version()
+
+
+def _prepared(key) -> list[tuple[str, str]]:
+    """Every open title and description, cleaned once, exactly as title_matches and
+    domain_matches clean them."""
+    if _POOL["listed_key"] != key:
+        from .external_jobs import external_jobs
+        with engine.connect() as conn:
+            listed = conn.execute(select(job_listings.c.title, job_listings.c.description)
+                                  .where(job_listings.c.status == "open")).all()
+            listed += conn.execute(select(external_jobs.c.title, external_jobs.c.snippet)
+                                   .where(external_jobs.c.status == "open")).all()
+        _POOL.update(listed_key=key, listed=[(f" {_phrase(t or '')} ",
+                                              f" {' '.join(_words(d or ''))} ")
+                                             for t, d in listed])
+    return _POOL["listed"]
+
+
 def pool_counts() -> dict[str, int]:
-    """{term key: open roles stored that match it}, from Crustdata and Adzuna."""
-    from .external_jobs import external_jobs
-    with engine.connect() as conn:
-        listed = conn.execute(select(job_listings.c.title, job_listings.c.description)
-                              .where(job_listings.c.status == "open")).all()
-        listed += conn.execute(select(external_jobs.c.title, external_jobs.c.snippet)
-                               .where(external_jobs.c.status == "open")).all()
+    """{term key: open roles stored that match it}, from Crustdata and Adzuna. Kept until a
+    role changes on either platform or a student's titles change."""
+    key = _listing_key()
+    entries = cohort_entries()
+    sig = (key, tuple(sorted(entries.items(), key=lambda kv: kv[0])))
+    if _POOL["key"] == sig:
+        return dict(_POOL["value"])
+    listed = _prepared(key)
     out = {}
-    for key, (term, domain) in cohort_entries().items():
-        out[key] = sum(1 for t, d in listed
-                       if title_matches(t or "", term) and domain_matches(d or "", domain))
-    return out
+    for k, (term, domain) in entries.items():
+        p = _phrase(term)
+        if not p:
+            out[k] = 0
+            continue
+        needle = f" {p} "
+        if domain:
+            dp = " ".join(_words(domain))
+            dneedle = f" {dp} "
+            out[k] = (sum(1 for t, d in listed if needle in t and dneedle in d) if dp else 0)
+        else:
+            out[k] = sum(1 for t, d in listed if needle in t)
+    _POOL.update(key=sig, value=out)
+    return dict(out)
 
 
 # ---------- readiness ----------
@@ -92,8 +133,10 @@ def evaluate_all() -> pd.DataFrame:
     roster = student_store.listing()
     if roster.empty:
         return pd.DataFrame()
-    cov, pool, coord = coverage(), pool_counts(), coordinator_map()
-    with engine.connect() as conn:
+    pool = pool_counts()
+    with engine.connect() as conn:   # one connection for everything below
+        cov, coord = coverage(conn), coordinator_map(conn)
+        recs = student_store.get_many(list(roster["student_id"]), conn)
         set_up = {s for (s,) in conn.execute(select(student_rankings.c.student_id).distinct()).all()}
         tops = pd.read_sql(select(student_rankings.c.student_id, student_rankings.c.label,
                                   student_rankings.c.ranked_on)
@@ -102,7 +145,7 @@ def evaluate_all() -> pd.DataFrame:
               if not tops.empty else {})
     rows = []
     for r in roster.itertuples():
-        rec = student_store.get(r.student_id)
+        rec = recs[r.student_id]
         pairs = student_terms(json.dumps(rec["role_detail"]), json.dumps(rec["profile"]))
         keys = [term_key(t, d) for t, d in pairs]
         labels = {term_key(t, d): (f"{t} in {d}" if d else t) for t, d in pairs}

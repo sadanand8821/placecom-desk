@@ -59,7 +59,7 @@ def load() -> dict:
     return {"entries": cohort_entries(), "ov": overview(), "co_ids": co_ids, "disc": disc,
             "last": last, "ranks": ranks, "sig": signals.recent(3), "comps": casecomps.listing(),
             "progs": programmes.listing(), "due": pipeline.due_follow_ups(),
-            "owners": pipeline.ownership_map(), "batch": cohort.evaluate_all(),
+            "owners": pipeline.ownership_map(), "batch": common.batch_readiness(),
             "coord": cohort.coordinator_map(), "roster": students.listing()}
 
 

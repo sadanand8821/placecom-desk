@@ -2,6 +2,7 @@
 import hmac
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,7 +11,12 @@ sys.path.insert(0, str(ROOT))
 import streamlit as st
 from packaging.version import Version
 
-from placecom import students, ui
+try:   # on Community Cloud, reading st.secrets also puts its top-level keys into os.environ,
+    len(st.secrets)   # where config.py looks for them; locally there may be no secrets file
+except Exception:
+    pass
+
+from placecom import students, timing, ui
 from placecom.db import init_db
 
 st.set_page_config(page_title="Placement desk", layout="wide",
@@ -64,5 +70,18 @@ with st.sidebar:
         sid = st.selectbox("Viewing as", ids, index=ids.index(current) if current in ids else 0,
                            format_func=lambda s: names[s])
         st.session_state["student_id"] = sid
+    st.toggle("Show page timings", key="show_timings")
 
-nav.run()
+_start = time.perf_counter()
+try:
+    nav.run()
+    _outcome = "done"
+except BaseException as e:   # st.stop, reruns and page switches arrive as exceptions
+    _outcome = type(e).__name__
+    raise
+finally:
+    _secs = time.perf_counter() - _start
+    timing.record(nav.title, _secs, _outcome if "_outcome" in globals() else "error",
+                  str(st.session_state.get("student_id", "")))
+if st.session_state.get("show_timings"):
+    st.caption(f"{nav.title} built in {_secs:.2f} seconds.")

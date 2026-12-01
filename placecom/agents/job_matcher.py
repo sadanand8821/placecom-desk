@@ -1,9 +1,10 @@
 """Scores individual listings against a student. Pure Python, no AI."""
 import math
 import re
+import time
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..db import companies, engine, job_listings
 
@@ -59,7 +60,7 @@ def profile_keywords(profile: dict) -> set[str]:
 def score_listing(row, keywords: set[str], company_scores: dict,
                   families: list[str], domain: set[str]) -> dict:
     band = seniority_band(row["title"])
-    text = f"{row['title']} {row.get('description') or ''}".lower()
+    text = row.get("text") or f"{row['title']} {row.get('description') or ''}".lower()
 
     hits = sorted(w for w in keywords if w in text)
     keyword_fit = 1 - math.exp(-len(hits) / 6)          # smooth, never maxes out early
@@ -84,15 +85,7 @@ def score_listing(row, keywords: set[str], company_scores: dict,
     }
 
 
-def rank(profile: dict, company_scores: dict | None = None, open_only: bool = True,
-         families: list[str] | None = None, student_id: str | None = None,
-         domain: set[str] | None = None) -> pd.DataFrame:
-    if student_id:
-        from ..roles import student_domain_words, student_families
-        families = families if families is not None else student_families(student_id)
-        domain = domain if domain is not None else student_domain_words(student_id, profile)
-    families, domain = families or [], domain or set()
-
+def _load(open_only: bool) -> pd.DataFrame:
     stmt = select(
         job_listings.c.job_id, job_listings.c.company_id,
         companies.c.name.label("company"), job_listings.c.title,
@@ -115,6 +108,35 @@ def rank(profile: dict, company_scores: dict | None = None, open_only: bool = Tr
             if not df.empty:
                 ext = ext[~same(ext).isin(set(same(df)))]
             df = pd.concat([df, ext], ignore_index=True)
+    return df
+
+
+_POOL: dict = {"key": None, "frame": None}
+
+
+def _open_pool() -> pd.DataFrame:
+    """Open roles from every source, the same for every student. Kept in memory until a role
+    is added, updated or closed on any platform."""
+    from ..pool_version import pool_version
+    key = pool_version()
+    if _POOL["key"] != key:
+        df = _load(True)
+        # lowercased once here, exactly as score_listing would build it
+        df["text"] = [f"{t} {d or ''}".lower() for t, d in zip(df["title"], df["description"])]
+        _POOL.update(key=key, frame=df)
+    return _POOL["frame"].copy()
+
+
+def rank(profile: dict, company_scores: dict | None = None, open_only: bool = True,
+         families: list[str] | None = None, student_id: str | None = None,
+         domain: set[str] | None = None) -> pd.DataFrame:
+    if student_id:
+        from ..roles import student_domain_words, student_families
+        families = families if families is not None else student_families(student_id)
+        domain = domain if domain is not None else student_domain_words(student_id, profile)
+    families, domain = families or [], domain or set()
+
+    df = _open_pool() if open_only else _load(False)
     if df.empty:
         return df
 
@@ -133,8 +155,8 @@ def rank(profile: dict, company_scores: dict | None = None, open_only: bool = Tr
 
     keywords = profile_keywords(profile)
     scores = pd.DataFrame([score_listing(r, keywords, company_scores or {}, families, domain)
-                           for _, r in df.iterrows()])
-    out = pd.concat([df.drop(columns="description"), scores], axis=1)
+                           for r in df.to_dict("records")])
+    out = pd.concat([df.drop(columns=["description", "text"], errors="ignore"), scores], axis=1)
     out = out.sort_values(["raw_score", "hits"], ascending=False).reset_index(drop=True)
     # Spread across the pool; only genuinely identical listings now tie.
     out["score"] = ((out["raw_score"].rank(pct=True) * 100).round(1)
