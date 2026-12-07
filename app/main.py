@@ -48,6 +48,7 @@ nav = st.navigation({
         st.Page(views / "pipeline.py", title="Pipeline", icon=":material/handshake:"),
         st.Page(views / "outreach.py", title="Outreach desk", icon=":material/forward_to_inbox:"),
         st.Page(views / "cohort.py", title="Cohort", icon=":material/groups:"),
+        st.Page(views / "alumni.py", title="Alumni desk", icon=":material/contact_mail:"),
         st.Page(views / "agents.py", title="Agents", icon=":material/memory:"),
     ],
     "Students": [
