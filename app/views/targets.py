@@ -332,7 +332,7 @@ def company(b: dict) -> None:
     if member_names:
         if st.session_state.get("member") not in member_names:
             st.session_state["member"] = member_names[0]
-        who.selectbox("You are", member_names, key="member")
+        who.selectbox("You are", member_names, key="member", disabled=bool(st.session_state.get("member_locked")))
     else:
         ui.quiet("Add yourself as a placecom member on the Pipeline page to create drafts.")
     acts = b["actions"]

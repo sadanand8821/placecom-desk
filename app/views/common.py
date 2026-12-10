@@ -13,6 +13,9 @@ from placecom import students
 
 def current_student():
     """(student_id, record) for the student chosen in the sidebar."""
+    locked = st.session_state.get("locked_student_id")
+    if locked:
+        return locked, students.get(locked)
     sid = st.session_state.get("student_id")
     if not sid:
         roster = students.listing()

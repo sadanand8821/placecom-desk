@@ -45,7 +45,7 @@ me_id = None
 if names:
     if st.session_state.get("member") not in names:
         st.session_state["member"] = names[0]
-    me_id = int(member_ids[st.selectbox("You are", names, key="member")])
+    me_id = int(member_ids[st.selectbox("You are", names, key="member", disabled=bool(st.session_state.get("member_locked")))])
 else:
     ui.empty("No placecom members yet. Add the first one at the bottom of this page.")
 

@@ -246,9 +246,14 @@ def detail(r) -> None:
                                  .where(alumni.c.company_id == cid), conn)
         if people.empty:
             ui.quiet("No MDI alumni found here yet.")
-        for p in people.head(8).itertuples():
-            st.markdown(rows.main_block(p.full_name, ui.clean(p.current_title) or "", []),
-                        unsafe_allow_html=True)
+        elif st.session_state.get("role") == "student":
+            n = len(people)
+            ui.quiet(f"{n} MDI {'alumnus works' if n == 1 else 'alumni work'} here. "
+                     "The placement committee can introduce you.")
+        else:
+            for p in people.head(8).itertuples():
+                st.markdown(rows.main_block(p.full_name, ui.clean(p.current_title) or "", []),
+                            unsafe_allow_html=True)
         st.subheader("Key facts")
         ui.quiet(f"{int(r['relevant'])} postings for {first}'s roles in the last 30 days, "
                  f"{r['share_pct']:.1f}% of its hiring.")
