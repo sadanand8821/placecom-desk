@@ -75,3 +75,24 @@ def _sqlalchemy_url(url: str) -> str:
 
 
 DATABASE_URL = _sqlalchemy_url(DATABASE_URL)
+
+
+# ---------- Gemini (paid API key), with hard caps ----------
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+LLM_PROVIDERS["gemini"] = {
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "key_env": "GEMINI_API_KEY",
+    "model": GEMINI_MODEL,
+}
+GEMINI_CHAIN = [("gemini", GEMINI_MODEL)]
+# Paid-tier prices in USD per million tokens, as (input, output). Output includes thinking.
+# Google doubles these on 1 January 2027, so the second pair applies from that day.
+GEMINI_PRICES = {
+    "gemini-3.8-flash": {"until_2026": (0.75, 3.75), "from_2027": (1.50, 7.50)},
+}
+GEMINI_DAILY_USD = float(os.environ.get("GEMINI_DAILY_USD", "2.0"))
+GEMINI_TOTAL_USD = float(os.environ.get("GEMINI_TOTAL_USD", "5.0"))
+GEMINI_DAILY_TOKENS = 3_000_000
+GEMINI_DAILY_CALLS = 400
+GEMINI_RPM = 20            # spacing between calls, well under the paid tier's per-minute limit
+GEMINI_REASONING = "low"   # keeps thinking tokens, which are billed as output, small

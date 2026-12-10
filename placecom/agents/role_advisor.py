@@ -1,13 +1,15 @@
 """Suggests and edits a student's target roles. Their own edits always win."""
+"""Suggests and edits a student's target roles. Their own edits always win, except when the
+committee deliberately regenerates them. One prompt here serves both the import and the
+role advisor, so the two can never disagree."""
 import json
 import re
 from datetime import date, timedelta
-from typing import Literal
 
-from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 
 from ..db import engine, students
+from ..models import RoleSuggestions
 from ..tools.llm import LLM
 
 # Individual-contributor titles a management degree is meant to move past.
@@ -15,50 +17,58 @@ IC_TITLES = re.compile(
     r"\b(software (development )?engineer|sde|developer|programmer|"
     r"machine learning engineer|ml engineer|data engineer|qa engineer|"
     r"test engineer|devops|sre|analyst programmer|full.?stack)\b", re.I)
+MOVES = ("step_up", "function_pivot", "domain_pivot")
 
-SUGGEST_SYSTEM = """You suggest target job titles for a student partway through a
-full-time MBA, who is using the degree to move into management.
+SUGGEST_SYSTEM = """You choose post-MBA target job titles for a student in MDI Gurgaon's
+PGDM-BM: an 18-month residential MBA for working professionals with three to ten years of
+experience. They left their jobs to change the level or the direction of their career, not
+to get the same job back.
 
-How to weigh their background:
-- Their pre-MBA domain is an asset. Someone from banking technology should be
-  pointed at fintech and financial-services roles; someone from healthcare at
-  health roles. Keep the domain.
-- Their pre-MBA job titles are not the target. A software engineer doing an MBA is
-  not looking for another software engineering job. Never suggest individual
-  contributor engineering titles such as Software Engineer, SDE, ML Engineer or
-  Developer, however well the resume fits them.
-- Technical depth plus a management degree points at roles where both count:
-  technical product management, AI or platform product roles, technical program
-  management, strategy in a technical sector.
+Read their background as a launchpad, not a destination:
+- Their industry and domain knowledge travels with them. A key account manager in FMCG
+  knows channels, retail buyers and categories; an engineer in banking technology knows
+  financial products and data. Use that as their edge.
+- Their skills and results are the evidence for where they can credibly go next.
+- Their past job titles are not targets. Never suggest a title they have already held, or
+  the same job at a similar level. Suggest their current function only as a clear step up
+  in scope, for example from managing accounts to owning a region, a category or a P&L.
+- If career_goal says what they want next, that comes first: build the set around it.
 
-Rules for the titles themselves:
-- Use titles that appear in real postings at large employers in India. Write the
-  core title the way employers do, two to four words such as 'Program Manager'
-  or 'Product Manager', optionally followed by a comma and a short domain, such
-  as 'Program Manager, Public Health'. Avoid invented or rare titles, and avoid
-  titles that are only a level, such as 'Director' or 'Senior Manager'.
-- Spread across the candidate's genuine strengths, not variations of one role.
-- readiness: ready_now means hireable into it today; stretch means a strong
-  application with gaps; after_mba means it needs the degree finished.
-- Be honest. Do not pad the list with roles that do not fit."""
+Build five to seven titles across three kinds of move, and label each with `move`:
+- step_up: the same function, with the management scope an MBA hire gets.
+- function_pivot: a new function where their domain gives them an edge, such as FMCG key
+  accounts to category or brand management, or banking technology to fintech product
+  management.
+- domain_pivot: their function in a different industry that values it.
+At least half the titles must be pivots, unless career_goal says plainly that they want to
+stay in their function. Spread across their genuine strengths, not variations of one role.
+
+Level: the roles PGDM-BM graduates with this much experience are hired into, usually
+manager or senior manager. Not trainee or entry roles. Not director roles unless they have
+eight or more years including real leadership.
+
+Titles: as large employers in India write them in postings, two to four words such as
+'Category Manager' or 'Product Manager', optionally followed by a comma and a short domain,
+such as 'Product Manager, Fintech'. Avoid invented or rare titles and titles that are only a
+level, such as 'Director'. Never suggest individual-contributor engineering titles such as
+Software Engineer, SDE, ML Engineer or Developer, however well the resume fits.
+
+For each title:
+- why: the specific parts of their background that make it credible, and the honest gap if
+  there is one. Under 250 characters.
+- readiness: ready_now if they could be hired into it at graduation on this background;
+  stretch if it is credible but has gaps to close; after_mba if it depends on what they
+  learn or do during the programme, such as an internship or a specialisation.
+Be honest. Do not pad the list with roles that do not fit."""
 
 RESEARCH_SYSTEM = """You research, using web search, what job titles companies in
-India actually hire MBA graduates into, given a particular pre-MBA background.
+India hire experienced professionals into after a PGDM-BM or a similar executive MBA, given a
+particular pre-MBA background.
 
-Report real titles that appear in current postings and recent hiring, with the kind
-of company that uses each. Favour titles that combine the candidate's domain with
-management responsibility. Do not suggest individual contributor engineering roles.
-Keep it under 400 words."""
-
-
-class TargetRole(BaseModel):
-    title: str = Field(description="A specific job title, as it appears in postings")
-    why: str = Field(max_length=250)
-    readiness: Literal["ready_now", "stretch", "after_mba"]
-
-
-class RoleSuggestions(BaseModel):
-    roles: list[TargetRole] = Field(min_length=5, max_length=8)
+Report real titles that appear in current postings and recent hiring, with the kind of
+company that uses each. Favour titles a level above their pre-MBA role, and titles that
+combine their domain with a new function. Do not suggest individual contributor engineering
+roles. Keep it under 400 words."""
 
 
 def get_roles(student_id: str) -> list[dict]:
@@ -77,6 +87,8 @@ def save_roles(student_id: str, roles: list[dict]) -> None:
         seen.add(title.lower())
         item = {"title": title, "why": r.get("why", ""),
                 "readiness": r.get("readiness", "stretch")}
+        if r.get("move") in MOVES:
+            item["move"] = r["move"]
         if r.get("domain_mode") in ("required", "preferred"):
             item["domain_mode"] = r["domain_mode"]
         clean.append(item)
@@ -108,14 +120,18 @@ def drop_ic_titles(student_id: str) -> list[str]:
 
 
 def _profile_summary(profile: dict) -> str:
+    roles = profile.get("roles", [])
     return json.dumps({
-        "headline": profile["headline"],
-        "experience_months": profile["total_experience_months"],
-        "primary_function": profile["primary_function"],
+        "career_goal": profile.get("career_goal"),
+        "headline": profile.get("headline"),
+        "experience_months": profile.get("total_experience_months"),
+        "primary_function": profile.get("primary_function"),
         "industries": profile.get("industries", []),
-        "roles": [{"title": r["title"], "company": r["company"]}
-                  for r in profile["roles"]],
-        "skills": [s["name"] for s in profile["skills"]],
+        "roles": [{"title": r.get("title"), "company": r.get("company"),
+                   "highlights": (r.get("highlights") or [])[:2] if i < 2 else []}
+                  for i, r in enumerate(roles)],
+        "skills": [s.get("name") for s in profile.get("skills", [])],
+        "achievements": (profile.get("achievements") or [])[:5],
         "education": profile.get("education", []),
     }, indent=2)
 
@@ -130,8 +146,9 @@ def suggest(profile: dict, llm: LLM | None = None, research: bool = False,
     if research:
         notes = llm.search(RESEARCH_SYSTEM, (
             f"<candidate>\n{summary}\n</candidate>\n\n"
-            "What job titles do companies in India hire MBA graduates with this "
-            "background into? Focus on roles combining their domain with management."))
+            "What job titles do companies in India hire experienced professionals with "
+            "this background into after an executive MBA? Focus on roles a level up, and "
+            "roles combining their domain with a new function."))
         notes = f"\n<research>\n{notes}\n</research>\n"
 
     avoid = ""
@@ -142,7 +159,6 @@ def suggest(profile: dict, llm: LLM | None = None, research: bool = False,
                          f"<candidate>\n{summary}\n</candidate>\n{notes}{avoid}\n"
                          "Suggest target roles.", RoleSuggestions)
     return [r.model_dump() for r in out.roles if not IC_TITLES.search(r.title)]
-
 
 def title_demand(cd, title: str, days: int = 90) -> dict:
     """Postings in India using this title recently: overall, and those whose description

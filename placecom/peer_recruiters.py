@@ -39,7 +39,8 @@ ALIASES = {
     "accenture operations": "accenture",
     "tvs motors": "tvs motor",     "infosys europe": "infosys",
     "bcg sea": "bcg",
-    "alvarez and marshel": "alvarez and marsal",
+    "alvarez and marshel": "alvarez and marsal",     "infosys consulting": "infosys",
+    "infosys bpm": "infosys",
 }
 _SUFFIX = {"limited", "ltd", "pvt", "private", "inc", "llp", "plc", "corp", "corporation",
            "co", "company", "india", "group", "technologies", "services", "and"}

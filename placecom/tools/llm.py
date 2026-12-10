@@ -1,4 +1,6 @@
-"""One client for OpenAI-compatible providers, with per-model fallback on rate limits."""
+"""One client for OpenAI-compatible providers (Groq and Gemini), with per-model fallback on
+rate limits. Gemini is paid per token, so every Gemini call is paced, checked against daily
+and total spend caps before it is sent, and costed from the tokens Google reports."""
 import json
 import os
 import re
@@ -8,9 +10,9 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel, ValidationError
 
-from ..config import (LLM_FALLBACK_CHAIN, LLM_PROVIDERS, SEARCH_MODEL,
-                      SEND_PERSONAL_DATA_TO_LLM, GPT_OSS_SETTINGS)
-from ..usage import headroom, record
+from ..config import (GEMINI_REASONING, GEMINI_RPM, GPT_OSS_SETTINGS, LLM_FALLBACK_CHAIN,
+                      LLM_PROVIDERS, SEARCH_MODEL, SEND_PERSONAL_DATA_TO_LLM)
+from ..usage import cost, gemini_allowance, headroom, record
 
 load_dotenv()
 
@@ -73,13 +75,27 @@ def _save_raw(err):
 
 def _minute_limit_wait(msg):
     """Seconds to wait when Groq reports a short per-minute limit; None otherwise."""
-    import re as _re
     low = msg.lower()
     if "too large" in low or not ("per minute" in low or "(tpm)" in low or "(rpm)" in low):
         return None
-    m = _re.search(r"try again in (?:(\d+)m)?([\d.]+)s", low)
+    m = re.search(r"try again in (?:(\d+)m)?([\d.]+)s", low)
     secs = (int(m.group(1) or 0) * 60 + float(m.group(2))) if m else 30.0
     return secs + 1.0 if secs <= 90 else None
+
+
+def _gemini_wait(msg):
+    """Seconds to wait when Gemini says to slow down; None for a daily limit."""
+    low = msg.lower()
+    if "per day" in low or "perday" in low or "daily" in low:
+        return None
+    m = re.search(r"retry in ([\d.]+)s", low) or re.search(r'retrydelay"?:\s*"?(\d+)s', low)
+    secs = float(m.group(1)) if m else 20.0
+    return secs + 1.0 if secs <= 90 else None
+
+
+def _is_rate_limit(msg: str) -> bool:
+    low = msg.lower()
+    return "429" in msg or "rate_limit" in low or "resource_exhausted" in low
 
 
 class LLM:
@@ -88,6 +104,7 @@ class LLM:
         self.budget = budget
         self.allow_search = allow_search
         self._clients = {}
+        self._last_gemini = 0.0
         self.calls = []
         self.provider, self.model = self.chain[0]
 
@@ -103,6 +120,7 @@ class LLM:
 
     def _one_call(self, provider, model, system, prompt, json_mode, tools, max_tokens):
         kwargs = {}
+        gemini = provider == "gemini"
         oss = model.startswith("openai/gpt-oss")
         temperature = 0.3 if tools else 0
         if oss:
@@ -112,16 +130,27 @@ class LLM:
             kwargs["response_format"] = {"type": "json_object"}
         if tools:
             kwargs["tools"] = tools
-        if max_tokens:
-            kwargs["max_completion_tokens"] = max_tokens
+        if gemini:
+            # Paced, low reasoning effort, and Google's own default temperature.
+            wait = 60 / GEMINI_RPM - (time.monotonic() - self._last_gemini)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_gemini = time.monotonic()
+            kwargs["reasoning_effort"] = GEMINI_REASONING
+            if max_tokens:
+                kwargs["max_tokens"] = max_tokens
+        else:
+            kwargs["temperature"] = temperature
+            if max_tokens:
+                kwargs["max_completion_tokens"] = max_tokens
         try:
             r = self._client(provider).chat.completions.create(
-                model=model, temperature=temperature,
+                model=model,
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": prompt}], **kwargs)
         except Exception as e:
             msg = str(e)
-            if "429" in msg or "rate_limit" in msg.lower():
+            if _is_rate_limit(msg):
                 record(model, limited=True)
                 raise RateLimited(msg[:600]) from e
             recovered = _recover_text(e) if json_mode else None
@@ -136,7 +165,7 @@ class LLM:
                 return recovered
             if json_mode and "validate json" in msg.lower():
                 # Nothing recoverable. Record the input we paid for, keep the raw
-                # error for inspection, and retry once without Groq's JSON check.
+                # error for inspection, and retry once without the JSON check.
                 tin = (len(system) + len(prompt)) // 4
                 record(model, tin, 0)
                 if self.budget:
@@ -149,6 +178,9 @@ class LLM:
         usage = getattr(r, "usage", None)
         tin = getattr(usage, "prompt_tokens", 0) or 0
         tout = getattr(usage, "completion_tokens", 0) or 0
+        total = getattr(usage, "total_tokens", 0) or 0
+        if total > tin + tout:          # thinking tokens are billed as output
+            tout = total - tin
         record(model, tin, tout)
         if self.budget:
             self.budget.after_llm(tin + tout)
@@ -168,6 +200,12 @@ class LLM:
             if left < MIN_HEADROOM:
                 errors.append(f"{model}: only {left} tokens left today")
                 continue
+            if provider == "gemini":
+                estimate = cost(model, (len(system) + len(prompt)) // 4, max_tokens or 2000)
+                ok, why = gemini_allowance(estimate)
+                if not ok:
+                    errors.append(why)
+                    continue
             if self.budget:
                 self.budget.before_llm((len(system) + len(prompt)) // 4
                                        + (max_tokens or 1500))
@@ -177,10 +215,9 @@ class LLM:
                 self.provider, self.model = provider, model
                 return out
             except RateLimited as e:
-                wait = _minute_limit_wait(str(e))
+                wait = (_gemini_wait if provider == "gemini" else _minute_limit_wait)(str(e))
                 if wait is not None:
-                    import time as _time   # aliased: a bare 'import time' here breaks other uses
-                    _time.sleep(wait)   # a rejected request costs nothing, so one retry is safe
+                    time.sleep(wait)    # a rejected request costs nothing, so one retry is safe
                     try:
                         return self._one_call(provider, model, system, prompt, json_mode,
                                               tools, max_tokens)

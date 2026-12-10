@@ -35,9 +35,11 @@ ap.add_argument("--top", type=int, default=30)
 ap.add_argument("--max-tokens", type=int, help="override the mode's token cap")
 ap.add_argument("--max-credits", type=float, help="override the mode's credit cap")
 ap.add_argument("--max-calls", type=int, help="override the mode's model-call cap")
+ap.add_argument("--max-steps", type=int, help="override the mode's step cap")
 args = ap.parse_args()
 
 overrides = {k: v for k, v in {"tokens": args.max_tokens, "credits": args.max_credits,
+                               "steps": args.max_steps,
                                "llm_calls": args.max_calls}.items() if v is not None}
 
 print(f"Mode: {MODE}   Database: {DATABASE_URL.split('/')[-1]}")

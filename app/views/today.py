@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import desc, select
 
-from placecom import casecomps, cohort, news, pipeline, programmes, signals, students, ui
+from placecom import casecomps, cohort, news, pipeline, programmes, signals, students, targets, ui
 from placecom import ui_rows as rows
 from placecom.activity import agent_events
 from placecom.agents.company_discovery import discoveries
@@ -62,7 +62,9 @@ def load() -> dict:
             "owners": pipeline.ownership_map(), "batch": common.batch_readiness(),
             "coord": cohort.coordinator_map(), "roster": students.listing()}
 
-
+@st.cache_data(ttl=300, show_spinner=False)
+def target_week() -> list[dict]:
+    return targets.week_alerts()
 def first_name(full) -> str:
     return ui.first_name(full) if full else ""
 
@@ -75,6 +77,9 @@ def go(target: tuple) -> None:
         st.session_state["student_id"] = target[1]
         st.session_state[f"co-focus-{target[1]}"] = int(target[2])
         st.switch_page("views/companies.py")
+    elif kind == "target":
+        st.session_state["tg-company"] = int(target[1])
+        st.switch_page("views/targets.py")
     elif kind == "role":
         st.session_state["student_id"] = target[1]
         st.session_state[f"focus-{target[1]}"] = int(target[2])
@@ -246,6 +251,20 @@ if len(items) > 7:
 
 # ---------- since yesterday ----------
 st.header("Since yesterday")
+tw = target_week()
+if tw:
+    rows.group("Target companies this week", f"{len(tw)} {'item' if len(tw) == 1 else 'items'}")
+    for i, a in enumerate(tw[:8]):
+        on = a["on"]
+        left = rows.date_block(on.strftime("%d") if on else "-", on.strftime("%b") if on else "")
+        main = rows.main_block(a["company"], a["text"],
+                               [("Follow-up" if a["kind"] == "follow_up" else "Hiring",
+                                 "soft" if a["kind"] == "follow_up" else "good")])
+        c1, c2, c3 = st.columns([0.85, 5.3, 1.0], vertical_alignment="center")
+        c1.markdown(left, unsafe_allow_html=True)
+        c2.markdown(main, unsafe_allow_html=True)
+        if c3.button("Open", key=f"tw-{i}"):
+            go(("target", a["company_id"]))
 t1, t2, t3, t4 = st.tabs(["Hiring changes", "New roles", "New opportunities", "Companies added"])
 with t1:
     recent = sig[sig["detected_on"] >= today - timedelta(days=2)] if not sig.empty else sig

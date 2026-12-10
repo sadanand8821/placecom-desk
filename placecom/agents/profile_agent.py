@@ -3,7 +3,8 @@ import json
 import re
 from pathlib import Path
 
-from ..models import ConflictReport, Profile, ProfileResult, RoleSuggestions
+from ..models import ConflictReport, Profile, ProfileResult
+from .role_advisor import suggest as suggest_roles
 from ..tools.llm import LLM, redact
 
 EXTRACT_SYSTEM = """You build structured professional profiles from candidate documents.
@@ -15,8 +16,13 @@ Rules:
 - Contact details have already been removed. Do not invent replacements.
 - For skills, prefer the one-pager. For work history and dates, prefer the resume.
 - Leave target_roles empty; another step fills it.
-- primary_function is where this person's next job most likely sits, judging by their
-  most recent work and what they are moving towards, not where they started."""
+- career_goal: what the person says they want to do next, in one sentence, from either
+  document, for example a career objective or a 'seeking' line. Null if neither says.
+- primary_function is the function their post-MBA career is heading into. Judge it from
+  career_goal first, then from where their skills and recent results point. Use their
+  most recent job's function only when nothing else shows a direction. A founder of a
+  product company who wants product roles is Product Management, not Entrepreneurship;
+  use Entrepreneurship only for someone who means to keep building a venture."""
 
 CONFLICT_SYSTEM = """You compare two documents about the same person and find every
 factual disagreement.
@@ -32,15 +38,6 @@ Work through these one at a time and report what you find:
 
 List the facts you compared in `checked`, even where the two documents agreed.
 Report a conflict only where the documents genuinely differ or cannot both be true."""
-
-ROLES_SYSTEM = """You match a candidate profile to job titles that appear in real
-postings at large companies in India.
-
-- Use the exact titles employers advertise, not invented ones.
-- Judge readiness honestly: ready_now means they could be hired into it today;
-  stretch means a strong application with gaps; after_mba means it needs the degree
-  or the internship first.
-- Span the candidate's different strengths rather than giving variations of one role."""
 
 PATTERNS = {
     "phone": re.compile(r"(?:\+?\d{1,3}[\s-]?)?\b\d{10}\b|\+\d[\d\s-]{8,}"),
@@ -96,23 +93,14 @@ def build(resume_path, onepager_path, llm: LLM | None = None) -> tuple[ProfileRe
     report = llm.structured(CONFLICT_SYSTEM, f"{both}\n\nCompare them.", ConflictReport)
 
     print("  3/3 suggesting roles")
-    summary = json.dumps({
-        "headline": profile.headline,
-        "experience_months": profile.total_experience_months,
-        "roles": [r.model_dump() for r in profile.roles],
-        "skills": [s.name for s in profile.skills],
-        "education": [e.model_dump() for e in profile.education],
-        "achievements": profile.achievements,
-    }, indent=2)
-    suggestions = llm.structured(ROLES_SYSTEM, f"<profile>\n{summary}\n</profile>",
-                                 RoleSuggestions)
-    profile.target_roles = [r.title for r in suggestions.roles]
+    roles = suggest_roles(profile.model_dump(), llm=llm)
+    profile.target_roles = [r["title"] for r in roles]
 
     meta = {
         "contacts": contacts,
         "unverified_skills": check_evidence(profile, resume, onepager),
         "checked": report.checked,
-        "role_detail": [r.model_dump() for r in suggestions.roles],
+        "role_detail": roles,
         "tokens": llm.tokens_used(),
     }
     return ProfileResult(profile=profile, conflicts=report.conflicts), meta

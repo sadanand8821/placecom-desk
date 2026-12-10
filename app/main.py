@@ -50,6 +50,7 @@ nav = st.navigation({
         st.Page(views / "cohort.py", title="Cohort", icon=":material/groups:"),
         st.Page(views / "alumni.py", title="Alumni desk", icon=":material/contact_mail:"),
         st.Page(views / "agents.py", title="Agents", icon=":material/memory:"),
+        st.Page(views / "targets.py", title="Target companies", icon=":material/hub:"),
     ],
     "Students": [
         st.Page(views / "student_today.py", title="My day", icon=":material/wb_sunny:"),
@@ -59,6 +60,7 @@ nav = st.navigation({
         st.Page(views / "casecomps.py", title="Case competitions", icon=":material/emoji_events:"),
         st.Page(views / "programmes.py", title="Programmes", icon=":material/school:"),
         st.Page(views / "news.py", title="Hiring news", icon=":material/newspaper:"),
+        st.Page(views / "my_paths.py", title="My paths", icon=":material/route:"),
     ],
 })
 

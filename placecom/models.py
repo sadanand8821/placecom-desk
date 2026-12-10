@@ -43,6 +43,7 @@ class Profile(BaseModel):
     skills: list[Skill] = []
     education: list[Education] = []
     achievements: list[str] = []
+    career_goal: Optional[str] = Field(default=None, description="What the person says they want to do next, in one sentence, or null if the documents don't say")
     target_roles: list[str] = []
 
 
@@ -55,8 +56,11 @@ class Conflict(BaseModel):
 
 class TargetRole(BaseModel):
     title: str = Field(description="A specific job title, as it appears in postings")
-    why: str = Field(max_length=250, description="Which parts of this background support it")
+    why: str = Field(max_length=250, description="Which parts of this background support it, and the honest gap")
     readiness: Literal["ready_now", "stretch", "after_mba"]
+    move: Literal["step_up", "function_pivot", "domain_pivot"] = Field(
+        default="function_pivot",
+        description="step_up: same function, bigger scope; function_pivot: new function using their domain; domain_pivot: their function in a new industry")
 
 
 class RoleSuggestions(BaseModel):

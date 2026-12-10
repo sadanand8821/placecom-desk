@@ -37,12 +37,8 @@ pd.set_option("display.width", 240)
 pd.set_option("display.max_colwidth", 80)
 
 # "lapsed": came for earlier batches but not recently. "new": never came.
-TARGETS = {
-    "genpact.com": "lapsed", "cognizant.com": "lapsed", "pwc.com": "lapsed",
-    "ey.com": "lapsed", "hsbc.com": "lapsed", "mckinsey.com": "new",
-    "icicibank.com": "new", "axisbank.com": "new", "persistent.com": "new",
-    "rpggroup.com": "new",
-}
+from placecom.targets import TARGETS
+
 BATCH_LINKS = ROOT / "data" / "batch_links.csv"
 HIRING_TITLES = ["campus", "university relations", "talent acquisition", "recruitment",
                  "human resources"]
